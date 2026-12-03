@@ -833,32 +833,71 @@ NGX
     exit 1
   fi
   # tunnel
-  if ! command -v cloudflared >/dev/null; then
-    curl -fsSL -o "$WORK/cf.deb" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-    $SUDO dpkg -i "$WORK/cf.deb" >/dev/null
-  fi
+  # Cloudflare quick tunnels are rate-limited (HTTP 429 "Tunnelstore request failed") on the
+  # shared IPs of GitHub-hosted runners. When that happens no hostname is ever printed, so the
+  # session step cannot show a link. Try Cloudflare first, then fall back to a free SSH tunnel
+  # at localhost.run (no account, no client install) and publish whichever URL comes up.
   if [ -n "${CF_TUNNEL_TOKEN:-}" ]; then
+    if ! command -v cloudflared >/dev/null; then
+      curl -fsSL -o "$WORK/cf.deb" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+      $SUDO dpkg -i "$WORK/cf.deb" >/dev/null
+    fi
     nohup cloudflared tunnel --no-autoupdate run --token "$CF_TUNNEL_TOKEN" >"$WORK/cf.log" 2>&1 &
     log "named tunnel started (use your fixed hostname)"
     if [ "$client_ok" = 1 ] && [ -n "${CF_TUNNEL_URL:-}" ]; then
       publish_live "$CF_TUNNEL_URL" "$job" || log "warning: could not publish the live session pointer"
     fi
   else
+    local url="" provider="cloudflare" cf_pid=""
+    : >"$WORK/cf.log"; : >"$WORK/lhr.log"
+    if ! command -v cloudflared >/dev/null; then
+      curl -fsSL -o "$WORK/cf.deb" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+      $SUDO dpkg -i "$WORK/cf.deb" >/dev/null
+    fi
     nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$TTYD_PORT" >"$WORK/cf.log" 2>&1 &
-    local url=""
-    for _ in $(seq 40); do
-      url=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$WORK/cf.log" | head -1 || true)
-      [ -n "$url" ] && break; sleep 2
+    cf_pid=$!
+    for _ in $(seq 15); do
+      url=$(grep -Eo 'https://[a-z0-9][a-z0-9.-]*\.trycloudflare\.com' "$WORK/cf.log" | head -1 || true)
+      [ -n "$url" ] && break
+      grep -Eq 'provisioning failed|status 429|too many requests' "$WORK/cf.log" && break
+      sleep 2
     done
-    if [ "$client_ok" = 1 ] && [ -n "$url" ]; then
+    if [ -z "$url" ]; then
+      log "Cloudflare quick tunnel gave no URL (shared-IP rate limit?) — falling back to localhost.run"
+      grep -i 'provisioning failed\|status 429\|too many requests\|ERR' "$WORK/cf.log" | tail -5 || true
+      kill "$cf_pid" 2>/dev/null || true
+      # localhost.run only sends the hostname when a session is requested: use -T (no PTY)
+      # rather than -N, which silently produces no URL.
+      nohup ssh -n -T -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o ServerAliveInterval=60 -o ExitOnForwardFailure=yes \
+        -R "80:127.0.0.1:$TTYD_PORT" nokey@localhost.run >"$WORK/lhr.log" 2>&1 &
+      provider="localhost.run"
+      for _ in $(seq 20); do
+        url=$(grep -Eo 'https://[a-z0-9][a-z0-9.-]*\.lhr\.(life|rocks)' "$WORK/lhr.log" | head -1 || true)
+        [ -n "$url" ] && break
+        grep -qi 'permission denied\|could not resolve\|connection refused' "$WORK/lhr.log" && break
+        sleep 2
+      done
+    fi
+    if [ -z "$url" ]; then
+      log "ERROR: no public tunnel URL from Cloudflare or localhost.run"
+      log "--- cf.log ---"; tail -15 "$WORK/cf.log" || true
+      log "--- lhr.log ---"; tail -15 "$WORK/lhr.log" || true
+      echo "::error title=Terminal link unavailable::Neither Cloudflare nor localhost.run produced a URL; see the boot step log for details."
+      echo "### Terminal link unavailable" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      echo "Neither Cloudflare nor localhost.run produced a URL. Check the boot step log." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      return 0
+    fi
+    log "tunnel URL ($provider): $url"
+    if [ "$client_ok" = 1 ]; then
       publish_live "$url" "$job" || log "warning: could not publish the live session pointer"
     fi
     if [ -n "${TG_BOT_TOKEN:-}" ] && [ -n "${TG_CHAT_ID:-}" ]; then
-      notify "Terminal ready: ${url:-<URL not ready, see Actions log>}"
+      notify "Terminal ready: $url"
       log "terminal URL sent to Telegram (not printed here)"
     else
-      log "terminal URL: ${url:-<not ready, see cf.log>}"
-      echo "### Terminal: ${url:-pending}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      log "terminal URL: $url"
+      echo "### Terminal: ${url}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     fi
   fi
 }

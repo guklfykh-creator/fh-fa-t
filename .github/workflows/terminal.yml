@@ -102,9 +102,11 @@ jobs:
           # The boot step deliberately sends the ephemeral URL to Telegram when Telegram is
           # configured, rather than printing it in public Actions logs. Also surface it here
           # in this step's summary, but only when HTTP basic auth protects the terminal.
+          # The boot step may get its URL from Cloudflare (trycloudflare.com) or, when that
+          # shared-IP endpoint is rate-limited, from the localhost.run fallback (lhr.life/rocks).
           url=""
           for _ in $(seq 1 30); do
-            url="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/state-work/cf.log" 2>/dev/null | head -n 1 || true)"
+            url="$(grep -Eoh 'https://[a-z0-9][a-z0-9.-]*\.(trycloudflare\.com|lhr\.life|lhr\.rocks)' "$RUNNER_TEMP/state-work/cf.log" "$RUNNER_TEMP/state-work/lhr.log" 2>/dev/null | head -n 1 || true)"
             [ -n "$url" ] && break
             sleep 2
           done
@@ -137,6 +139,12 @@ jobs:
               echo "### Web terminal link unavailable"
               echo "A named Cloudflare Tunnel is running, but no `CF_TUNNEL_URL` repository variable was supplied. Add its public hostname as `CF_TUNNEL_URL`; also configure `TTYD_PASS` before exposing the link."
             } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Web terminal link unavailable"
+              echo "Neither Cloudflare nor localhost.run produced a public URL. See the 'Boot containers' step log for the tunnel error (Cloudflare quick tunnels commonly return HTTP 429 on shared runner IPs; the workflow falls back to localhost.run automatically)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::No tunnel URL: check the boot step log (cf.log / lhr.log)."
           fi
           exec bash .github/terminal/terminal.sh hold
 
