@@ -585,8 +585,8 @@ boot() {
     else
       log "WARNING: Cloudflare API setup failed (see the error above) - falling back to another tunnel type"
     fi
-  elif [ -n "${CF_API_TOKEN:-}" ] || [ -n "${CF_DOMAIN:-}" ]; then
-    log "WARNING: both CF_API_TOKEN and CF_DOMAIN are required for the fixed domain; only one is set"
+  elif [ -n "${CF_DOMAIN:-}" ]; then
+    log "WARNING: CF_API_TOKEN is not set; the fixed domain $CF_DOMAIN cannot be provisioned"
   fi
   if [ -z "$named_token" ] && [ -n "${CF_TUNNEL_TOKEN:-}" ]; then
     named_token="$CF_TUNNEL_TOKEN"; named_url="${CF_TUNNEL_URL:-}"
@@ -889,8 +889,8 @@ NGX
   if [ "$up" != 1 ]; then
     # No temporary *.trycloudflare.com fallback here: the session must always be reachable at the
     # fixed <CF_SUBDOMAIN|linux2>.<CF_DOMAIN> hostname. If it is not up, say exactly what is missing.
-    if [ -z "${CF_API_TOKEN:-}" ] || [ -z "${CF_DOMAIN:-}" ]; then
-      log "ERROR: fixed domain not configured. Set the CF_API_TOKEN and CF_DOMAIN secrets (CF_EMAIL too for a Global API Key)."
+    if [ -z "${CF_API_TOKEN:-}" ]; then
+      log "ERROR: fixed domain linux2.mezd.ir needs the CF_API_TOKEN secret (plus CF_EMAIL for a Global API Key)."
     fi
     url=""
   fi

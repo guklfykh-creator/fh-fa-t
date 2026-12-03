@@ -7,7 +7,7 @@
 # Inputs (env):
 #   CF_API_TOKEN  API token (Bearer)  - or, with CF_EMAIL set, the Global API Key
 #   CF_EMAIL      optional, only when CF_API_TOKEN is really a Global API Key
-#   CF_DOMAIN     zone, e.g. mezd.ir   (a full hostname such as linux.mezd.ir also works)
+#   CF_DOMAIN     zone, fixed to mezd.ir in this repository (a full hostname also works)
 #   CF_SUBDOMAIN  optional, default "linux2"
 #   TTYD_PORT     local origin port that nginx listens on (default 7690)
 # Output files in $WORK: cf-named.token (tunnel run token, mode 600) and cf-named.host
@@ -33,7 +33,7 @@ clean() { printf %s "$1" | tr -d ' \t\r\n'; }
 TOKEN="$(clean "${CF_API_TOKEN:-}")"
 EMAIL="$(clean "${CF_EMAIL:-}")"
 [ -n "$TOKEN" ] || die "CF_API_TOKEN is empty"
-DOMAIN="$(clean "${CF_DOMAIN:-}" | tr 'A-Z' 'a-z')"
+DOMAIN="$(clean "${CF_DOMAIN:-mezd.ir}" | tr 'A-Z' 'a-z')"
 DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN%%/*}"; DOMAIN="${DOMAIN%.}"
 [ -n "$DOMAIN" ] || die "CF_DOMAIN is empty"
 SUB="$(clean "${CF_SUBDOMAIN:-linux2}" | tr 'A-Z' 'a-z')"; SUB="${SUB:-linux2}"
