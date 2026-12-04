@@ -576,7 +576,8 @@ boot() {
 
   # Fixed Cloudflare hostname: with CF_API_TOKEN + CF_DOMAIN the tunnel, its ingress and the DNS record
   # (<CF_SUBDOMAIN|linux2>.<CF_DOMAIN>) are created/refreshed through the Cloudflare API on EVERY boot, so each
-  # new run re-attaches the same address. This repo only uses the fixed domain; no temporary quick tunnel.
+  # new run re-attaches the same address. A temporary quick tunnel is also started because the
+  # proxied custom hostname is noticeably slower for interactive typing than trycloudflare.com.
   local named_token="" named_url=""
   rm -f "$WORK/public-url" "$WORK/cf-named.token" "$WORK/cf-named.host"
   if [ -n "${CF_API_TOKEN:-}" ] && [ -n "${CF_DOMAIN:-}" ]; then
@@ -855,7 +856,8 @@ NGX
     curl -fsSL --retry 3 -o "$WORK/cf.deb" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
     $SUDO dpkg -i "$WORK/cf.deb" >/dev/null
   fi
-  local url="" up=0 attempt
+  local url="" up=0 attempt quick_url="" qurl=""
+  rm -f "$WORK/quick-url"
   if [ -n "$named_token" ]; then
     # named tunnel: fixed hostname. TUNNEL_TOKEN via env keeps the token out of the process list.
     for attempt in 1 2 3; do
@@ -883,16 +885,41 @@ NGX
         done
       fi
     else
-      log "ERROR: named tunnel could not connect; this repo does not use temporary quick tunnels"
+      log "WARNING: named tunnel could not connect; falling back to a quick tunnel"
     fi
   fi
-  if [ "$up" != 1 ]; then
-    # No temporary *.trycloudflare.com fallback here: the session must always be reachable at the
-    # fixed <CF_SUBDOMAIN|linux2>.<CF_DOMAIN> hostname. If it is not up, say exactly what is missing.
-    if [ -z "${CF_API_TOKEN:-}" ]; then
-      log "ERROR: fixed domain linux2.mezd.ir needs the CF_API_TOKEN secret (plus CF_EMAIL for a Global API Key)."
-    fi
-    url=""
+  # Quick tunnel (random *.trycloudflare.com): fallback when the fixed domain is down, and an
+  # EXTRA temporary address alongside it when the fixed domain is connected. The fixed Cloudflare
+  # hostname goes through the zone's reverse proxy and feels much laggier for typing; the quick
+  # tunnel is the fast path for interactive work. api.trycloudflare.com must never be picked as URL.
+  if [ "$up" != 1 ] || [ -n "$named_token" ]; then
+    local quick_log="$WORK/cf.log" quick_tries=3
+    if [ "$up" = 1 ]; then quick_log="$WORK/cf-quick.log"; quick_tries=1; fi
+    for attempt in $(seq 1 "$quick_tries"); do
+      : > "$quick_log"
+      nohup cloudflared tunnel --no-autoupdate --protocol http2 --url "http://127.0.0.1:$TTYD_PORT" >"$quick_log" 2>&1 &
+      CF_PID=$!
+      qurl=""
+      for _ in $(seq 30); do
+        qurl=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$quick_log" | grep -v '^https://api\.' | head -1 || true)
+        [ -n "$qurl" ] && break
+        kill -0 "$CF_PID" 2>/dev/null || break
+        sleep 2
+      done
+      if [ -n "$qurl" ]; then
+        if [ "$up" = 1 ]; then
+          quick_url="$qurl"
+          printf %s "$quick_url" > "$WORK/quick-url"
+          log "temporary quick tunnel is also up: $quick_url"
+        else
+          url="$qurl"
+        fi
+        break
+      fi
+      [ "$up" = 1 ] && { log "quick tunnel gave no extra temporary URL (fixed domain stays up)"; break; }
+      log "quick tunnel attempt $attempt/$quick_tries produced no URL:"; tail -n 5 "$quick_log" | sed 's/^/  /' || true
+      kill "$CF_PID" 2>/dev/null || true; sleep 3
+    done
   fi
   if [ "$client_ok" = 1 ] && [ -n "$url" ]; then
     publish_live "$url" "$job" || log "warning: could not publish the live session pointer"

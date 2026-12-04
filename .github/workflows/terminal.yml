@@ -110,10 +110,11 @@ jobs:
       - name: Session (autosave loop; ends itself before the 6h cap)
         id: hold
         run: |
-          # boot writes the final public URL (the fixed Cloudflare domain) to public-url. It is shown
-          # here only when HTTP basic auth (TTYD_PASS) protects the shell, because the summary of a
-          # public repository is public. No temporary quick-tunnel URL is used in this repository.
+          # boot writes the fixed Cloudflare domain to public-url and, when a temporary quick tunnel
+          # also comes up, its address to quick-url. The quick address is the fast path for typing;
+          # the fixed address is only the stable bookmark. Shown only when TTYD_PASS protects the shell.
           url="$(cat "$RUNNER_TEMP/state-work/public-url" 2>/dev/null || true)"
+          quick="$(cat "$RUNNER_TEMP/state-work/quick-url" 2>/dev/null || true)"
           if [ -z "$url" ]; then
             {
               echo '### Web terminal: no link was created'
@@ -122,12 +123,17 @@ jobs:
             echo "::error title=Web terminal::No public URL was created; see the boot step log."
           elif [ -n "$TTYD_PASS" ]; then
             echo "Protected terminal URL: $url"
+            [ -n "$quick" ] && [ "$quick" != "$url" ] && echo "Fast temporary terminal URL: $quick"
             {
               echo "### Web terminal"
-              echo "[Open the terminal]($url)"
+              echo "[Open the terminal]($url) — fixed address"
               echo
               echo "Protected by HTTP basic authentication (user: ${TTYD_USER:-dev})."
               echo "Also available: $url/files/ , $url/browser/ , $url/desktop/"
+              if [ -n "$quick" ] && [ "$quick" != "$url" ]; then
+                echo
+                echo "Fast temporary address (better for typing): [Open the fast terminal]($quick)"
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::notice title=Web terminal::The terminal link is in this step's summary."
           else
