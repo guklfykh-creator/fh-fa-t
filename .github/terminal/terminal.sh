@@ -60,11 +60,13 @@ fingerprint() { $SUDO find "$STATE_DIR" -type f -printf '%P\0%s\0%T@\0' 2>/dev/n
 # raw.githubusercontent.com, which sends CORS headers. Only publish when basic auth protects the
 # terminal: a public URL to an unauthenticated shell must never be discoverable this way.
 publish_live() {
-  local url="${1:-}" job="${2:-0}" json bsha tsha csha
+  local url="${1:-}" job="${2:-0}" quick="${3:-}" json bsha tsha csha
   [ -n "$url" ] || return 0
   [ -n "${TTYD_PASS:-}" ] || { log "live pointer: TTYD_PASS is not set; not publishing an open terminal"; return 0; }
   [ -n "${GH_TOKEN:-}" ] || { log "live pointer: GH_TOKEN is missing"; return 1; }
   json=$(printf '{"url":"%s","job":%s,"ts":%s}' "$url" "$job" "$(date +%s)")
+  # Also expose the fast temporary address so the quick link can be found without opening Actions.
+  [ -n "$quick" ] && json=$(printf '%s' "$json" | sed "s|^{\"url\"|{\"quick\":\"$quick\",\"url\"|")
   bsha=$(gh api "repos/$REPO/git/blobs" -f content="$json" -f encoding=utf-8 -q .sha 2>/dev/null) || return 1
   tsha=$(printf '{"tree":[{"path":"%s","mode":"100644","type":"blob","sha":"%s"}]}' "$LIVE_FILE" "$bsha" \
     | gh api "repos/$REPO/git/trees" -X POST --input - -q .sha 2>/dev/null) || return 1
@@ -922,7 +924,7 @@ NGX
     done
   fi
   if [ "$client_ok" = 1 ] && [ -n "$url" ]; then
-    publish_live "$url" "$job" || log "warning: could not publish the live session pointer"
+    publish_live "$url" "$job" "$quick_url" || log "warning: could not publish the live session pointer"
   fi
   if [ -n "$url" ]; then
     printf %s "$url" > "$WORK/public-url"
