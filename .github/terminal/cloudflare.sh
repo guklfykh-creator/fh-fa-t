@@ -23,7 +23,12 @@ mkdir -p "$WORK"
 API="https://api.cloudflare.com/client/v4"
 ORIGIN_PORT="${TTYD_PORT:-7690}"
 log() { echo "[cloudflare] $*"; }
-die() { echo "::error title=Cloudflare setup::$*"; log "ERROR: $*"; exit 1; }
+die() {
+  echo "::error title=Cloudflare setup::$*"
+  log "ERROR: $*"
+  { echo '### Cloudflare setup failed'; echo "$*"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  exit 1
+}
 
 [ "${1:-}" = provision ] || { echo "usage: cloudflare.sh provision" >&2; exit 2; }
 command -v jq >/dev/null   || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jq; }
@@ -48,7 +53,8 @@ cf() {
   out=$(curl -sS -m 30 -X "$method" "$API$path" "${AUTH[@]}" -H 'Content-Type: application/json' "$@") \
     || die "network error calling $method $path"
   if [ "$(printf %s "$out" | jq -r '.success // false' 2>/dev/null)" != true ]; then
-    log "API $method $path failed: $(printf %s "$out" | jq -c '.errors // .' 2>/dev/null | head -c 400)"
+    # stderr, not stdout: cf() is usually called inside $(...) so stdout would be swallowed.
+    log "API $method $path failed: $(printf %s "$out" | jq -c '.errors // .' 2>/dev/null | head -c 400)" >&2
     return 1
   fi
   printf %s "$out"
